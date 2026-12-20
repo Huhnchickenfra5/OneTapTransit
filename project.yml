@@ -1,0 +1,97 @@
+# XcodeGen spec (github.com/yonaskolb/XcodeGen). The GitHub workflow generates the Xcode project from this
+# and builds it unsigned. tools/package.py then writes in the stops and your own bundle ids, signs and installs it.
+# The ids below are placeholders: package.py replaces the com.example.onetaptransit prefix with your profile's app id.
+name: OneTapTransit
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    watchOS: "11.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  OneTapTransit:
+    type: application
+    platform: iOS
+    sources:
+      - Shared
+      - iOSApp
+    info:
+      path: Support/iOS-Info.plist
+      properties:
+        CFBundleDisplayName: Transit
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocationWhenInUseUsageDescription: Your location is where the trip search starts. It goes only to MVG's trip planner.
+    settings:
+      base:
+        PRODUCT_NAME: OneTapTransit
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.onetaptransit
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: OneTapTransitWatch
+  OneTapTransitWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - Shared
+      - WatchApp
+    info:
+      path: Support/Watch-Info.plist
+      properties:
+        CFBundleDisplayName: Transit
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.example.onetaptransit
+        WKRunsIndependentlyOfCompanionApp: true
+        NSLocationWhenInUseUsageDescription: Your location is where the trip search starts. It goes only to MVG's trip planner.
+    settings:
+      base:
+        PRODUCT_NAME: OneTapTransitWatch
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.onetaptransit.watchkitapp
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SKIP_INSTALL: "YES"
+    dependencies:
+      - target: OneTapTransitComplication
+  OneTapTransitComplication:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - WatchWidget
+      - Shared/Config.swift
+    info:
+      path: Support/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Transit
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: OneTapTransitComplication
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.onetaptransit.watchkitapp.complication
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+schemes:
+  OneTapTransit:
+    build:
+      targets:
+        OneTapTransit: all
+    run:
+      config: Release
+    archive:
+      config: Release

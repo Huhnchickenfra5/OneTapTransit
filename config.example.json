@@ -1,0 +1,27 @@
+{
+  "repo": "<github-user>/<repo>",
+  "finalLabel": "Example Str. 1",
+  "maxWaitMinutes": 60,
+  "maxFinalWalkMinutes": 8,
+  "fallbackMinutes": 10,
+  "stops": [
+    {
+      "name": "Marienplatz",
+      "id": "de:09162:2",
+      "walk": 5
+    },
+    {
+      "name": "Odeonsplatz",
+      "id": "de:09162:60",
+      "walk": 9
+    }
+  ],
+  "appName": "Transit",
+  "signing": {
+    "zsign": "C:/path/to/zsign.exe",
+    "p12": "C:/path/to/certificate.p12",
+    "provision": "C:/path/to/profile.mobileprovision",
+    "passwordFile": "C:/path/to/password.txt",
+    "passwordKey": "<the line's name in password.txt, e.g. my-cert>"
+  }
+}

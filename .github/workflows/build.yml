@@ -1,0 +1,51 @@
+# Builds the unsigned app (iPhone app + watch app + watch-face complication) on GitHub's Xcode 27 runner.
+# Started by hand only (Actions tab or `gh workflow run build.yml`). The IPA holds no stops and no signature:
+# tools/package.py on the PC adds both. Artifact: OneTapTransit-unsigned (the IPA and the build log).
+name: Build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the Xcode project
+        run: |
+          xcodebuild -version
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xg.zip" -d "$RUNNER_TEMP/xg"
+          xg=$(find "$RUNNER_TEMP/xg" -type f -name xcodegen -perm -u+x | head -1); [ -n "$xg" ]
+          "$xg" --version
+          "$xg" generate --spec project.yml
+      - name: Build (unsigned)
+        run: |
+          mkdir -p out
+          xcodebuild -project OneTapTransit.xcodeproj -scheme OneTapTransit -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > out/build.log 2>&1 || { grep -n -E "error:|BUILD FAILED" out/build.log | head -100; tail -80 out/build.log; exit 1; }
+          echo "warnings: $(grep -c 'warning:' out/build.log || true)"
+          grep -E "warning:" out/build.log | grep -v "/dd/" | sort -u | head -40 || true
+      - name: Package the IPA
+        run: |
+          app=dd/Build/Products/Release-iphoneos/OneTapTransit.app
+          find "$app" -maxdepth 5 \( -name "*.app" -o -name "*.appex" \)
+          test -f "$app/Watch/OneTapTransitWatch.app/PlugIns/OneTapTransitComplication.appex/Info.plist"
+          lipo -info "$app/OneTapTransit"
+          lipo -info "$app/Watch/OneTapTransitWatch.app/OneTapTransitWatch"
+          lipo -info "$app/Watch/OneTapTransitWatch.app/PlugIns/OneTapTransitComplication.appex/OneTapTransitComplication"
+          mkdir -p ipa/Payload && cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry ../out/OneTapTransit-unsigned.ipa Payload)
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OneTapTransit-unsigned
+          path: out/
+          retention-days: 30
+          if-no-files-found: warn
