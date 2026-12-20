@@ -7,6 +7,10 @@ It shows the fastest trip to your base stop first: a live "leave in" countdown, 
 and live delays. Below that: more options, your fallback stops, and Refresh. Tap a trip for its steps
 (walks, lines, platforms). Text uses the system text styles, so it follows the watch's text-size setting.
 
+Turn the Digital Crown past the end for the second page, **Near you**: the closest station, with one row per
+line and direction (next departure in large type, the two after it, the platform), a link to every departure by
+time, and the next stations nearby (tap one for its board). Both pages load with the same tap.
+
 ## How it picks the trip
 
 Stops are listed in order in `local/config.json`: the base stop first, then fallbacks (useful at night,
@@ -49,4 +53,7 @@ Changing a stop needs `python tools/package.py` only, not a new build.
 4. Watch, first time: Settings > Privacy & Security > Developer Mode on (restart). Allow location on first start.
 5. Complication: touch and hold the watch face > Edit > Complications > Transit.
 
-If the watch refuses the complication, `python tools/package.py --no-complication` signs the app without it.
+On Windows, sign with a Linux build of zsign in WSL (`"zsign": "wsl:<distro>:<path>"`): the Windows build signs
+the complication (nested inside the watch app) in the wrong order and the watch refuses the app. Without WSL,
+`python tools/package.py --no-complication` signs the app without the complication. package.py checks every
+seal before it installs anything.

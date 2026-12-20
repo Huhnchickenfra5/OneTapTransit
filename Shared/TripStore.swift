@@ -16,6 +16,7 @@ final class TripStore: ObservableObject {
 
     @Published private(set) var status: Status = .idle
     @Published private(set) var plan: Plan?
+    @Published private(set) var nearby: NearbyState?
     @Published private(set) var updated: Date?
 
     private let locator = LocationProvider()
@@ -56,6 +57,7 @@ final class TripStore: ObservableObject {
         let longitude = here.coordinate.longitude
         let start = Date()
         let client = self.client
+        async let nearbyAnswer = NearbyLoader.load(latitude: latitude, longitude: longitude, client: client)
         var byId: [String: StopResult] = [:]
         await withTaskGroup(of: StopResult.self) { group in
             for stop in stops {
@@ -74,6 +76,10 @@ final class TripStore: ObservableObject {
         }
 
         let results = stops.compactMap { byId[$0.id] }
+        let nearbyResult = await nearbyAnswer
+        if nearbyResult.board != nil || nearby == nil {
+            nearby = nearbyResult
+        }
         if results.allSatisfy({ $0.error != nil }) {
             status = .failed(results.first?.error ?? "No connection to MVG.")
             return
@@ -81,5 +87,10 @@ final class TripStore: ObservableObject {
         plan = Planner.plan(results, now: Date())
         updated = Date()
         status = .ready
+    }
+
+    /// The board of any station (opened from "Other stations nearby").
+    func board(for station: Station) async -> Board {
+        await NearbyLoader.board(for: station, client: client)
     }
 }

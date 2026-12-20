@@ -3,6 +3,8 @@ import SwiftUI
 // Layout follows Apple's watchOS guidance: the one answer you need first, in large type; a short list
 // you scroll with the Digital Crown; at most one level of detail. All text uses system text styles,
 // so it grows with the watch's own text-size setting (Settings > Display & Brightness > Text Size).
+// Two pages: your trip, and "Near you" (every line leaving the closest station). On the watch they are
+// vertical pages (turn the Digital Crown past the end of one to reach the other), each with its own tint.
 
 // MARK: - Root
 
@@ -11,24 +13,346 @@ struct TripsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle("Transit")
-                .screenBackground(Palette.accent)
-        }
-        .onAppear { store.refreshIfStale() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { store.refreshIfStale() }
-        }
+        pages
+            .onAppear { store.refreshIfStale() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { store.refreshIfStale() }
+            }
     }
 
-    @ViewBuilder private var content: some View {
+    #if os(watchOS)
+    private var pages: some View {
+        NavigationStack {
+            TabView {
+                tripPage
+                    .navigationTitle("Transit")
+                    .containerBackground(Palette.accent.gradient, for: .tabView)
+                nearbyPage
+                    .navigationTitle("Near you")
+                    .containerBackground(Palette.nearby.gradient, for: .tabView)
+            }
+            .tabViewStyle(.verticalPage)
+        }
+    }
+    #else
+    private var pages: some View {
+        TabView {
+            NavigationStack {
+                tripPage.navigationTitle("Transit")
+            }
+            .tabItem { Label("Trip", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }
+            NavigationStack {
+                nearbyPage.navigationTitle("Near you")
+            }
+            .tabItem { Label("Near you", systemImage: "location.fill") }
+        }
+    }
+    #endif
+
+    @ViewBuilder private var tripPage: some View {
         if let plan = store.plan {
             PlanList(plan: plan, store: store)
         } else if let message = store.status.failureMessage {
             MessageView(message: message) { store.refresh() }
         } else {
             LoadingView(locating: store.status == .locating)
+        }
+    }
+
+    @ViewBuilder private var nearbyPage: some View {
+        if let nearby = store.nearby {
+            NearbyList(state: nearby, store: store)
+        } else if let message = store.status.failureMessage {
+            MessageView(message: message) { store.refresh() }
+        } else {
+            LoadingView(locating: store.status == .locating)
+        }
+    }
+}
+
+// MARK: - Near you
+
+struct NearbyList: View {
+    let state: NearbyState
+    @ObservedObject var store: TripStore
+
+    private var otherStations: [Station] { Array(state.stations.dropFirst().prefix(4)) }
+
+    var body: some View {
+        List {
+            if let board = state.board {
+                BoardSections(board: board)
+            } else {
+                Section {
+                    Text(state.error ?? "No station found near you.")
+                        .font(.headline)
+                }
+            }
+            if !otherStations.isEmpty {
+                Section {
+                    ForEach(otherStations) { station in
+                        NavigationLink {
+                            StationBoardScreen(station: station, store: store)
+                        } label: {
+                            StationRow(station: station)
+                        }
+                    }
+                } header: {
+                    SectionTitle(text: "Other stations nearby")
+                }
+            }
+            Section {
+                RefreshButton(store: store)
+                StatusLine(store: store)
+            }
+        }
+    }
+}
+
+/// The board of one station: a row per line and direction, then a link to every departure by time.
+struct BoardSections: View {
+    let board: Board
+
+    private var groups: [DepartureGroup] { board.groups(now: Date()) }
+
+    var body: some View {
+        Section {
+            if let error = board.error {
+                Text(error)
+                    .font(.body)
+                    .foregroundStyle(.orange)
+            } else if groups.isEmpty {
+                Text("No departures in the next hour.")
+                    .font(.headline)
+            } else {
+                ForEach(groups) { group in
+                    DepartureGroupRow(group: group)
+                }
+            }
+        } header: {
+            StationHeader(station: board.station)
+        }
+        if !board.departures.isEmpty {
+            Section {
+                NavigationLink {
+                    AllDepartures(board: board)
+                } label: {
+                    Label("All departures by time", systemImage: "clock")
+                        .font(.headline)
+                }
+            }
+        }
+    }
+}
+
+struct StationHeader: View {
+    let station: Station
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(station.name)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            HStack(spacing: 5) {
+                ModeIcons(modes: station.modes)
+                Text("\(station.meters) m away")
+                    .font(.footnote)
+            }
+        }
+        .textCase(nil)
+    }
+}
+
+/// "[U6] Klinikum Großhadern" over "2 min  then 12 · 22 min", then the platform.
+struct DepartureGroupRow: View {
+    let group: DepartureGroup
+
+    private func upcoming(_ now: Date) -> [Departure] {
+        let list = group.departures.filter { $0.time >= now.addingTimeInterval(-30) }
+        return list.isEmpty ? [group.first] : list
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            DepartureGroupContent(departures: upcoming(context.date), now: context.date)
+        }
+    }
+}
+
+struct DepartureGroupContent: View {
+    let departures: [Departure]
+    let now: Date
+
+    private var next: Departure { departures[0] }
+
+    private var later: String {
+        let minutes = departures.dropFirst().prefix(2).map { max(0, Fmt.minutesUntil($0.time, now: now)) }
+        return minutes.isEmpty ? "" : "then " + minutes.map { String($0) }.joined(separator: " · ") + " min"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                LineBadge(label: next.label, mode: next.mode, cancelled: next.cancelled)
+                Text(next.destination)
+                    .font(.body)
+                    .lineLimit(2)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(next.cancelled ? "cancelled" : Fmt.countdown(to: next.time, now: now))
+                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.departure(next))
+                if !next.cancelled, let delay = Fmt.delay(next.delay) {
+                    Text(delay)
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(Palette.delay(next.delay))
+                }
+                Spacer(minLength: 2)
+                Text(later)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let platform = next.platform, !platform.isEmpty {
+                Text("Platform \(platform)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct AllDepartures: View {
+    let board: Board
+
+    var body: some View {
+        List {
+            ForEach(board.upcoming(now: Date())) { departure in
+                DepartureRow(departure: departure)
+            }
+        }
+        .navigationTitle("Departures")
+    }
+}
+
+/// "23:31 +3" over "[S2] Petershausen" over "in 4 min · platform 2".
+struct DepartureRow: View {
+    let departure: Departure
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(Fmt.time(departure.time))
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.departure(departure))
+                    if !departure.cancelled, let delay = Fmt.delay(departure.delay) {
+                        Text(delay)
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Palette.delay(departure.delay))
+                    }
+                }
+                HStack(spacing: 6) {
+                    LineBadge(label: departure.label, mode: departure.mode, cancelled: departure.cancelled)
+                    Text(departure.destination)
+                        .font(.body)
+                        .lineLimit(2)
+                }
+                Text(Fmt.departureNote(departure, now: context.date))
+                    .font(.footnote)
+                    .foregroundStyle(departure.cancelled ? Color.red : Color.secondary)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+struct StationRow: View {
+    let station: Station
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(station.name)
+                .font(.headline)
+                .lineLimit(2)
+            HStack(spacing: 5) {
+                ModeIcons(modes: station.modes)
+                Text("\(station.meters) m")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Opened from "Other stations nearby": loads that station's board.
+struct StationBoardScreen: View {
+    let station: Station
+    @ObservedObject var store: TripStore
+    @State private var board: Board?
+    @State private var loading = false
+
+    var body: some View {
+        Group {
+            if let board {
+                List {
+                    BoardSections(board: board)
+                    Section {
+                        Button {
+                            reload()
+                        } label: {
+                            Label(loading ? "Updating…" : "Refresh", systemImage: "arrow.clockwise")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(loading)
+                    }
+                }
+            } else {
+                LoadingView(locating: false)
+            }
+        }
+        .navigationTitle(station.name)
+        .task {
+            if board == nil { reload() }
+        }
+    }
+
+    private func reload() {
+        loading = true
+        Task {
+            board = await store.board(for: station)
+            loading = false
+        }
+    }
+}
+
+/// Small colored icons for the kinds of transport at a station (U-Bahn, S-Bahn, tram, bus, train).
+struct ModeIcons: View {
+    let modes: [String]
+
+    private static let order = ["UBAHN", "SBAHN", "TRAM", "BUS", "REGIONAL_BUS", "BAHN", "SCHIFF", "RUFTAXI"]
+
+    private var shown: [String] {
+        var seen = Set<String>()
+        return Self.order.filter { modes.contains($0) }.filter { mode in
+            let symbol = LineStyle.symbol(mode)
+            return seen.insert(symbol).inserted
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(shown, id: \.self) { mode in
+                Image(systemName: LineStyle.symbol(mode))
+                    .font(.footnote)
+                    .foregroundStyle(LineStyle.color(mode: mode, label: ""))
+            }
         }
     }
 }
@@ -263,11 +587,13 @@ struct SectionTitle: View {
 // MARK: - Line badges
 
 struct LineBadge: View {
-    let leg: Leg
+    let label: String
+    let mode: String
+    var cancelled: Bool = false
 
     var body: some View {
-        Text(leg.label.isEmpty ? "?" : leg.label)
-            .strikethrough(leg.cancelled)
+        Text(label.isEmpty ? "?" : label)
+            .strikethrough(cancelled)
             .font(.headline.weight(.bold))
             .monospacedDigit()
             .lineLimit(1)
@@ -275,7 +601,13 @@ struct LineBadge: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .foregroundStyle(.white)
-            .background(LineStyle.color(leg), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(LineStyle.color(mode: mode, label: label), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+extension LineBadge {
+    init(leg: Leg) {
+        self.init(label: leg.label, mode: leg.mode, cancelled: leg.cancelled)
     }
 }
 
@@ -585,10 +917,25 @@ enum Fmt {
         }
         return parts.joined(separator: " · ")
     }
+
+    /// "in 4 min · platform 2" (or "cancelled · platform 2").
+    static func departureNote(_ departure: Departure, now: Date) -> String {
+        var parts = [departure.cancelled ? "cancelled" : "in " + countdown(to: departure.time, now: now)]
+        if departure.cancelled == false, Fmt.minutesUntil(departure.time, now: now) <= 0 { parts[0] = "now" }
+        if let platform = departure.platform, !platform.isEmpty { parts.append("platform \(platform)") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 enum Palette {
     static let accent = Color(hex: 0x00586A)
+    static let nearby = Color(hex: 0x23306E)
+
+    /// Live and on time: green; late: yellow/orange; cancelled: red; no live data: white.
+    static func departure(_ departure: Departure) -> Color {
+        if departure.cancelled { return .red }
+        return time(delay: departure.delay, live: departure.live)
+    }
 
     static func time(delay: Int, live: Bool) -> Color {
         guard live else { return .primary }
@@ -610,9 +957,24 @@ enum Palette {
 enum LineStyle {
     static func color(_ leg: Leg?) -> Color {
         guard let leg else { return Palette.accent }
-        switch leg.mode {
+        return color(mode: leg.mode, label: leg.label)
+    }
+
+    static func symbol(_ mode: String) -> String {
+        switch mode {
+        case "UBAHN": return "tram.fill.tunnel"
+        case "SBAHN", "BAHN": return "train.side.front.car"
+        case "TRAM": return "tram.fill"
+        case "SCHIFF": return "ferry.fill"
+        case "PEDESTRIAN": return "figure.walk"
+        default: return "bus.fill"
+        }
+    }
+
+    static func color(mode: String, label: String) -> Color {
+        switch mode {
         case "UBAHN":
-            switch leg.label {
+            switch label {
             case "U1", "U7": return Color(hex: 0x52822F)
             case "U2", "U8": return Color(hex: 0xC20831)
             case "U3": return Color(hex: 0xEC6726)
@@ -636,16 +998,3 @@ extension Color {
                   blue: Double(hex & 0xFF) / 255)
     }
 }
-
-#if os(watchOS)
-extension View {
-    /// watchOS 10+ tinted background behind the navigation stack.
-    func screenBackground(_ color: Color) -> some View {
-        containerBackground(color.gradient, for: .navigation)
-    }
-}
-#else
-extension View {
-    func screenBackground(_ color: Color) -> some View { self }
-}
-#endif

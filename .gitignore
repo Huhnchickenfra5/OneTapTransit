@@ -5,3 +5,4 @@ Support/
 __pycache__/
 *.pyc
 .DS_Store
+.zsign_cache/

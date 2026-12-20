@@ -11,12 +11,15 @@ the repo, and where your signing certificate, provisioning profile and zsign are
 profile: the build's placeholder prefix com.example.onetaptransit becomes the profile's app id
 (watch app <id>.watchkitapp, complication <id>.watchkitapp.complication). Changing stops needs no new build.
 Needs: zsign (github.com/zhlynn/zsign), pymobiledevice3, and gh (only to download the build).
+On Windows the complication needs a Linux zsign in WSL ("zsign": "wsl:<distro>:<path>"; see zsign_command).
 """
 import argparse
+import hashlib
 import json
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -51,6 +54,8 @@ def load_config():
         if not signing.get(key):
             die(f"config.json: signing.{key} is missing")
     for key in ("zsign", "p12", "provision", "passwordFile"):
+        if key == "zsign" and signing[key].startswith("wsl:"):
+            continue
         if not Path(signing[key]).exists():
             die(f"signing.{key} not found: {signing[key]}")
     return cfg
@@ -115,6 +120,7 @@ def configure(src, cfg, app_id, keep_complication):
     out = BUILD / "OneTapTransit-configured.ipa"
     keys = info_keys(cfg)
     bundles = []
+    bundle_dirs = []
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
         for info in zin.infolist():
             name = info.filename
@@ -134,7 +140,17 @@ def configure(src, cfg, app_id, keep_complication):
                 plist.update(keys)
                 data = plistlib.dumps(plist, fmt=fmt)
                 bundles.append(f"{m.group(1).split('/')[-1]}: {plist['CFBundleIdentifier']}")
+                bundle_dirs.append(m.group(1))
             zout.writestr(info, data)
+        # zsign embeds the profile only in the main app; the watch refuses a watch app (and its extensions)
+        # without their own embedded.mobileprovision, so every bundle gets a copy before signing.
+        profile = Path(cfg["signing"]["provision"]).read_bytes()
+        names = set(zin.namelist())
+        for bundle in bundle_dirs:
+            target = f"{bundle}/embedded.mobileprovision"
+            if target not in names:
+                zout.writestr(target, profile)
+                print(f"   + profile in {bundle.split('/')[-1]}")
     for b in bundles:
         print(f"   {b}")
     want = 3 if keep_complication else 2
@@ -144,20 +160,128 @@ def configure(src, cfg, app_id, keep_complication):
     return out
 
 
+def zsign_command(setting):
+    """The zsign command and a converter for the paths it gets.
+
+    'wsl:<distro>:<path>' runs a Linux build of zsign inside WSL. Use it on Windows when the app has the
+    complication: the Windows build orders nested bundles by counting '/' in their paths, which Windows writes
+    with '\\', so it seals the watch app before it signs the complication inside it, and the watch refuses the app
+    ("A signed resource has been added, modified, or deleted", 0xe8008017). The Linux build gets the order right.
+    """
+    if setting.startswith("wsl:"):
+        _, distro, path = setting.split(":", 2)
+
+        def to_wsl(p):
+            p = Path(p).resolve()
+            return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
+        return ["wsl.exe", "-d", distro, "--", path], to_wsl
+    return [setting], str
+
+
 def sign(src, cfg, entitlements):
-    say("sign (zsign)")
+    """Sign every bundle with zsign, then check every seal the way the phone and the watch will."""
     signing = cfg["signing"]
+    say("sign (zsign" + (" in WSL)" if signing["zsign"].startswith("wsl:") else ")"))
     signed = BUILD / "OneTapTransit-signed.ipa"
+    work = BUILD / "signing"
     ent_file = BUILD / "entitlements.plist"
     ent_file.write_bytes(plistlib.dumps(entitlements))
+    zsign, path = zsign_command(signing["zsign"])
+    shutil.rmtree(work, ignore_errors=True)
+    with zipfile.ZipFile(src) as z:
+        z.extractall(work)
+    app = next((work / "Payload").glob("*.app"))
+    r = subprocess.run([*zsign, "-q", "-f", "-k", path(signing["p12"]), "-p", password(cfg),
+                        "-m", path(signing["provision"]), "-e", path(ent_file), path(app)],
+                       capture_output=True, text=True, errors="replace", cwd=BUILD)   # zsign writes .zsign_cache/ here
+    if r.returncode:
+        die("zsign failed:\n" + (r.stdout + r.stderr)[-800:])
+    problems = seal_problems(app)
+    if problems:
+        hint = ""
+        if any(".appex" in p for p in problems) and not signing["zsign"].startswith("wsl:"):
+            hint = "\n   (the Windows zsign can't sign the complication: use a Linux zsign in WSL, or --no-complication)"
+        die("the signature check fails:\n   " + "\n   ".join(problems) + hint)
+    print("   every seal checks out")
     if signed.exists():
         signed.unlink()
-    r = subprocess.run([signing["zsign"], "-k", signing["p12"], "-p", password(cfg), "-m", signing["provision"],
-                        "-e", str(ent_file), "-o", str(signed), str(src)])
-    if r.returncode or not signed.exists():
-        die("zsign failed")
+    with zipfile.ZipFile(signed, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(work.rglob("*")):
+            z.write(f, f.relative_to(work).as_posix())
     fix_modes(signed)
+    shutil.rmtree(work, ignore_errors=True)
     return signed
+
+
+def code_directories(exe):
+    """(special slot hashes, cdhash) of the main CodeDirectory in every slice of a Mach-O file."""
+    data = exe.read_bytes()
+    slices = []
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        for i in range(struct.unpack(">I", data[4:8])[0]):
+            _, _, off, size, _ = struct.unpack(">IIIII", data[8 + 20 * i:28 + 20 * i])
+            slices.append(data[off:off + size])
+    else:
+        slices.append(data)
+    result = []
+    for s in slices:
+        pos = 32 if struct.unpack("<I", s[:4])[0] == 0xFEEDFACF else 28
+        sig = None
+        for _ in range(struct.unpack("<I", s[16:20])[0]):
+            cmd, size = struct.unpack("<II", s[pos:pos + 8])
+            if cmd == 0x1D:   # LC_CODE_SIGNATURE
+                sig = struct.unpack("<II", s[pos + 8:pos + 16])
+            pos += size
+        if not sig:
+            return []
+        blob = s[sig[0]:sig[0] + sig[1]]
+        for i in range(struct.unpack(">I", blob[8:12])[0]):
+            kind, off = struct.unpack(">II", blob[12 + 8 * i:20 + 8 * i])
+            if kind == 0 and struct.unpack(">I", blob[off:off + 4])[0] == 0xFADE0C02:
+                cd = blob[off:off + struct.unpack(">I", blob[off + 4:off + 8])[0]]
+                hash_off, special_count, hash_size = struct.unpack(">I", cd[16:20])[0], struct.unpack(">I", cd[24:28])[0], cd[36]
+                special = {k: cd[hash_off - k * hash_size:hash_off - (k - 1) * hash_size] for k in range(1, special_count + 1)}
+                result.append((special, hashlib.sha256(cd).digest()[:20]))
+    return result
+
+
+def seal_problems(bundle, prefix=""):
+    """What installd would refuse: wrong Info.plist/CodeResources slots, wrong or unsealed files, in every bundle."""
+    problems = []
+    name = prefix + bundle.name
+    exe = bundle / plistlib.loads((bundle / "Info.plist").read_bytes())["CFBundleExecutable"]
+    resources = bundle / "_CodeSignature" / "CodeResources"
+    if not resources.exists():
+        return [f"{name}: not signed"]
+    info_hash = hashlib.sha256((bundle / "Info.plist").read_bytes()).digest()
+    res_hash = hashlib.sha256(resources.read_bytes()).digest()
+    directories = code_directories(exe)
+    if not directories:
+        problems.append(f"{name}: executable not signed")
+    for special, _ in directories:
+        if special.get(1) != info_hash or special.get(3) != res_hash:
+            problems.append(f"{name}: signature doesn't match its Info.plist/CodeResources")
+    files = plistlib.loads(resources.read_bytes()).get("files2", {})
+    for key, value in files.items():
+        f = bundle / key
+        if isinstance(value, dict) and "cdhash" in value:
+            if value["cdhash"] not in [h for _, h in code_directories(f / plistlib.loads((f / "Info.plist").read_bytes())["CFBundleExecutable"])]:
+                problems.append(f"{name}: nested {key} changed after sealing")
+        elif isinstance(value, dict) and "hash2" in value:
+            if not f.is_file() or hashlib.sha256(f.read_bytes()).digest() != value["hash2"]:
+                problems.append(f"{name}: {key} changed after sealing")
+    for f in bundle.rglob("*"):
+        rel = f.relative_to(bundle).as_posix()
+        if not f.is_file() or rel.startswith("_CodeSignature/") or rel in ("Info.plist", "PkgInfo") or f == exe:
+            continue
+        if not any(rel == k or rel.startswith(k + "/") for k in files):
+            problems.append(f"{name}: {rel} is not sealed")
+    for folder in ("Watch", "PlugIns"):
+        if (bundle / folder).is_dir():
+            for nested in sorted((bundle / folder).iterdir()):
+                if nested.suffix in (".app", ".appex"):
+                    problems += seal_problems(nested, f"{name}/")
+    return problems
 
 
 def fix_modes(ipa):

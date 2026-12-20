@@ -18,7 +18,7 @@
   ],
   "appName": "Transit",
   "signing": {
-    "zsign": "C:/path/to/zsign.exe",
+    "zsign": "wsl:Debian:/opt/zsign/bin/zsign",
     "p12": "C:/path/to/certificate.p12",
     "provision": "C:/path/to/profile.mobileprovision",
     "passwordFile": "C:/path/to/password.txt",
