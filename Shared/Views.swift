@@ -126,9 +126,11 @@ struct NearestStation: View {
                     Text("No departures in the next hour.")
                         .font(.headline)
                 } else {
+                    let must = board.firstOfEachMode(upcoming)
                     FitColumn(spacing: 5) {
                         ForEach(upcoming) { departure in
                             CompactDepartureRow(departure: departure, now: context.date, large: true)
+                                .layoutValue(key: MustShow.self, value: must.contains(departure.id))
                         }
                     }
                 }
@@ -140,7 +142,8 @@ struct NearestStation: View {
     }
 }
 
-/// The next stations: name and their next few departures on a card.
+/// The next stations: name and their next few departures on a card (always including the next U-Bahn,
+/// tram, bus ... if the station has them).
 struct StationCard: View {
     let board: Board
     var rows = 4
@@ -149,7 +152,7 @@ struct StationCard: View {
         VStack(alignment: .leading, spacing: 5) {
             StationTitle(station: board.station, large: false)
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                let upcoming = board.upcoming(now: context.date)
+                let upcoming = board.preview(now: context.date, count: rows)
                 VStack(alignment: .leading, spacing: 5) {
                     if let error = board.error {
                         Text(error)
@@ -159,7 +162,7 @@ struct StationCard: View {
                         Text("No departures in the next hour.")
                             .font(.footnote)
                     } else {
-                        ForEach(upcoming.prefix(rows)) { departure in
+                        ForEach(upcoming) { departure in
                             CompactDepartureRow(departure: departure, now: context.date, large: false)
                         }
                     }
@@ -250,7 +253,13 @@ struct CompactDepartureRow: View {
     }
 }
 
-/// Stacks its rows top-down and shows only the rows that fit completely in the height it gets;
+/// Marks a row FitColumn must find room for (the next departure of each kind of transport).
+struct MustShow: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// Stacks its rows top-down and shows only the rows that fit completely in the height it gets: first every
+/// row marked MustShow, then the others in order until the next one doesn't fit. Shown rows keep their order;
 /// the rest are moved out of sight (the parent clips them). With no height limit it shows them all.
 struct FitColumn: Layout {
     var spacing: CGFloat = 5
@@ -266,17 +275,36 @@ struct FitColumn: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height }
+        var shown = Array(repeating: false, count: subviews.count)
+        var used: CGFloat = 0
+        var count = 0
+
+        func fits(_ index: Int) -> Bool {
+            used + heights[index] + (count > 0 ? spacing : 0) <= bounds.height + 0.5
+        }
+        func take(_ index: Int) {
+            used += heights[index] + (count > 0 ? spacing : 0)
+            count += 1
+            shown[index] = true
+        }
+
+        for index in subviews.indices where subviews[index][MustShow.self] && fits(index) {
+            take(index)
+        }
+        for index in subviews.indices where !shown[index] && !subviews[index][MustShow.self] {
+            guard fits(index) else { break }
+            take(index)
+        }
+
         var y = bounds.minY
-        var fits = true
-        for subview in subviews {
-            let height = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
-            let rowProposal = ProposedViewSize(width: bounds.width, height: height)
-            if fits, y + height <= bounds.maxY + 0.5 {
-                subview.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: rowProposal)
-                y += height + spacing
+        for index in subviews.indices {
+            let rowProposal = ProposedViewSize(width: bounds.width, height: heights[index])
+            if shown[index] {
+                subviews[index].place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: rowProposal)
+                y += heights[index] + spacing
             } else {
-                fits = false
-                subview.place(at: CGPoint(x: bounds.minX, y: bounds.maxY + 4000), anchor: .topLeading, proposal: rowProposal)
+                subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.maxY + 4000), anchor: .topLeading, proposal: rowProposal)
             }
         }
     }

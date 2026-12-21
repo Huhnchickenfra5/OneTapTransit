@@ -42,6 +42,29 @@ struct Board: Identifiable, Sendable {
         departures.filter { $0.time >= now.addingTimeInterval(-30) }
     }
 
+    /// The ids of the next departure of every kind of transport at the station (U-Bahn, tram, bus, ...).
+    /// These are always shown, so a busy bus stop can't push the U-Bahn or tram off the screen.
+    func firstOfEachMode(_ list: [Departure]) -> Set<String> {
+        var modes = Set<String>()
+        var ids = Set<String>()
+        for departure in list where modes.insert(departure.mode).inserted {
+            ids.insert(departure.id)
+        }
+        return ids
+    }
+
+    /// About `count` next departures for a card, in time order, always including the next one of every kind
+    /// of transport at the station.
+    func preview(now: Date, count: Int) -> [Departure] {
+        let list = upcoming(now: now)
+        let must = firstOfEachMode(list)
+        var chosen = list.filter { must.contains($0.id) }
+        for departure in list where chosen.count < count && !must.contains(departure.id) {
+            chosen.append(departure)
+        }
+        return chosen.sorted { $0.time < $1.time }
+    }
+
     /// One group per line and direction, ordered by each group's next departure.
     func groups(now: Date) -> [DepartureGroup] {
         var order: [String] = []
@@ -54,17 +77,17 @@ struct Board: Identifiable, Sendable {
     }
 }
 
-/// The first page: the stations around you and the boards of the closest few.
+/// The first page: the stations around you and the boards of the ones it shows.
 struct NearbyState: Sendable {
-    static let boardCount = 3
-
     let stations: [Station]         // by distance
-    let boards: [Board]             // the closest `boardCount` stations, by distance
+    let boards: [Board]             // in page order: the big one first, then the cards
     let error: String?
 }
 
 enum NearbyLoader {
-    static func load(latitude: Double, longitude: Double, client: MVGClient) async -> NearbyState {
+    static let closestCount = 3
+
+    static func load(latitude: Double, longitude: Double, pinnedId: String?, client: MVGClient) async -> NearbyState {
         do {
             let raw = try await client.nearbyStations(latitude: latitude, longitude: longitude)
             var seen = Set<String>()
@@ -73,23 +96,39 @@ enum NearbyLoader {
                 .map { Station(id: $0.globalId, name: $0.name, meters: Int($0.distance.rounded()), modes: $0.transportTypes) }
                 .sorted { $0.meters < $1.meters }
                 .filter { seen.insert($0.id).inserted }
-            let closest = Array(stations.prefix(NearbyState.boardCount))
-            guard !closest.isEmpty else {
+            let shown = pick(stations, pinnedId: pinnedId)
+            guard !shown.isEmpty else {
                 return NearbyState(stations: [], boards: [], error: "No station found near you.")
             }
             var byId: [String: Board] = [:]
             await withTaskGroup(of: Board.self) { group in
-                for station in closest {
+                for station in shown {
                     group.addTask { await Self.board(for: station, client: client) }
                 }
                 for await board in group {
                     byId[board.id] = board
                 }
             }
-            return NearbyState(stations: stations, boards: closest.compactMap { byId[$0.id] }, error: nil)
+            return NearbyState(stations: stations, boards: shown.compactMap { byId[$0.id] }, error: nil)
         } catch {
             return NearbyState(stations: [], boards: [], error: error.localizedDescription)
         }
+    }
+
+    /// Which stations the page shows, in order: the pinned stop (your base stop) whenever MVG lists it near
+    /// you (MVG's nearby list reaches about 1 km), else the closest station; then the closest others,
+    /// `closestCount` stations in all.
+    static func pick(_ stations: [Station], pinnedId: String?) -> [Station] {
+        var shown: [Station] = []
+        if let pinnedId, let pinned = stations.first(where: { $0.id == pinnedId }) {
+            shown.append(pinned)
+        }
+        for station in stations where shown.count < closestCount {
+            if !shown.contains(where: { $0.id == station.id }) {
+                shown.append(station)
+            }
+        }
+        return shown
     }
 
     static func board(for station: Station, client: MVGClient) async -> Board {

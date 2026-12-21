@@ -3,11 +3,13 @@
 An Apple Watch app (with an iPhone carrier app) for Munich public transport, using MVG's live departures and
 trip planner. One tap on the watch-face complication opens it; it finds you and asks MVG for everything at once.
 
-The first page, **Nearby**, is the closest station: its name (in the largest type) and distance on one line, then one line per departure
-(line badge, destination, minutes until it leaves, colored by live delay), as many as fit on the screen.
-Turn the Digital Crown for the next two stations, each on a card with its next four departures. Tap a station
-for its whole board: one row per line and direction, the two departures after it, the platform, and every
-departure by time.
+The first page, **Nearby**, is the closest station (or your base stop, the first stop in `local/config.json`,
+whenever MVG lists it near you, about 1 km): its name in the largest type and its distance on one line, then one
+line per departure (line badge, destination, minutes until it leaves, colored by live delay), as many as fit on
+the screen. Turn the Digital Crown for the next two stations, each on a card with its next four departures.
+The next U-Bahn, tram, bus, S-Bahn ... of a station is always among its rows, so buses can't crowd out the
+U-Bahn or tram. Tap a station for its whole board: one row per line and direction, the two departures after it,
+the platform, and every departure by time.
 
 Turn the Digital Crown past the end for the second page, **Trip**: the fastest trip to your base stop, with a
 live "leave in" countdown, the line badges, leave → arrive and live delays. Below that: more options, your

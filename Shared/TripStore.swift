@@ -53,7 +53,8 @@ final class TripStore: ObservableObject {
         let client = self.client
         // Both start now; the nearby boards (the first page) show as soon as they arrive.
         async let tripResults = TripLoader.load(stops, latitude: latitude, longitude: longitude, at: Date(), client: client)
-        let nearbyResult = await NearbyLoader.load(latitude: latitude, longitude: longitude, client: client)
+        let nearbyResult = await NearbyLoader.load(latitude: latitude, longitude: longitude,
+                                                   pinnedId: stops.first?.id, client: client)
         if !nearbyResult.boards.isEmpty || nearby == nil {
             nearby = nearbyResult
         }
