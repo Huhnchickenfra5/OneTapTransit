@@ -2,7 +2,8 @@ import SwiftUI
 import WidgetKit
 
 // A watch-face complication (and Smart Stack widget) that opens the app: one tap from the watch face,
-// and the app looks up the trips as soon as it opens. It shows no times itself, so it never polls MVG.
+// and the app shows the departures near you (and your trip one page down) as soon as it opens.
+// It shows no times itself, so it never polls MVG.
 
 struct LauncherEntry: TimelineEntry {
     let date: Date
@@ -39,23 +40,23 @@ struct LauncherView: View {
                         .font(.headline)
                         .widgetAccentable()
                 }
-                Text(stopName)
+                Text("Departures near you")
                     .font(.headline)
                     .lineLimit(1)
-                Text("Tap for the fastest trip")
+                Text("Trip to \(stopName)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .accessoryInline:
-            Label(stopName, systemImage: "bus.fill")
+            Label("Departures", systemImage: "bus.fill")
         case .accessoryCorner:
             Image(systemName: "bus.fill")
                 .font(.title3)
                 .widgetAccentable()
                 .widgetLabel {
-                    Text(stopName)
+                    Text("Nearby")
                 }
         default:
             ZStack {
@@ -77,7 +78,7 @@ struct TransitLauncher: Widget {
                 }
         }
         .configurationDisplayName("Transit")
-        .description("Opens the fastest trip to your stop.")
+        .description("Opens the departures near you and your fastest trip.")
         .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
     }
 }

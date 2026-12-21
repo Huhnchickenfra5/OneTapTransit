@@ -1,7 +1,7 @@
 import Foundation
 import CoreLocation
 
-/// Loads the plan: your location, then MVG for every stop at once (one request each).
+/// Loads both pages: your location, then MVG for the closest stations' boards and every stop's routes at once.
 @MainActor
 final class TripStore: ObservableObject {
     enum Status: Equatable {
@@ -38,11 +38,6 @@ final class TripStore: ObservableObject {
 
     private func load() async {
         let stops = AppConfig.destinations
-        guard !stops.isEmpty else {
-            status = .failed("No stops are set. Sign the app again with tools/package.py.")
-            return
-        }
-
         status = .locating
         let here: CLLocation
         do {
@@ -55,9 +50,32 @@ final class TripStore: ObservableObject {
         status = .loading
         let latitude = here.coordinate.latitude
         let longitude = here.coordinate.longitude
-        let start = Date()
         let client = self.client
-        async let nearbyAnswer = NearbyLoader.load(latitude: latitude, longitude: longitude, client: client)
+        // Both start now; the nearby boards (the first page) show as soon as they arrive.
+        async let tripResults = TripLoader.load(stops, latitude: latitude, longitude: longitude, at: Date(), client: client)
+        let nearbyResult = await NearbyLoader.load(latitude: latitude, longitude: longitude, client: client)
+        if !nearbyResult.boards.isEmpty || nearby == nil {
+            nearby = nearbyResult
+        }
+
+        let results = await tripResults
+        guard !stops.isEmpty else {
+            status = .failed("No stops are set. Sign the app again with tools/package.py.")
+            return
+        }
+        if results.allSatisfy({ $0.error != nil }) {
+            status = .failed(results.first?.error ?? "No connection to MVG.")
+            return
+        }
+        plan = Planner.plan(results, now: Date())
+        updated = Date()
+        status = .ready
+    }
+}
+
+/// One MVG route request per stop, all at once; results keep the configured order.
+enum TripLoader {
+    static func load(_ stops: [Destination], latitude: Double, longitude: Double, at start: Date, client: MVGClient) async -> [StopResult] {
         var byId: [String: StopResult] = [:]
         await withTaskGroup(of: StopResult.self) { group in
             for stop in stops {
@@ -74,23 +92,6 @@ final class TripStore: ObservableObject {
                 byId[result.id] = result
             }
         }
-
-        let results = stops.compactMap { byId[$0.id] }
-        let nearbyResult = await nearbyAnswer
-        if nearbyResult.board != nil || nearby == nil {
-            nearby = nearbyResult
-        }
-        if results.allSatisfy({ $0.error != nil }) {
-            status = .failed(results.first?.error ?? "No connection to MVG.")
-            return
-        }
-        plan = Planner.plan(results, now: Date())
-        updated = Date()
-        status = .ready
-    }
-
-    /// The board of any station (opened from "Other stations nearby").
-    func board(for station: Station) async -> Board {
-        await NearbyLoader.board(for: station, client: client)
+        return stops.compactMap { byId[$0.id] }
     }
 }

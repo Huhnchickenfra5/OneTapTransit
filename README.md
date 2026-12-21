@@ -1,15 +1,18 @@
 # OneTap Transit
 
-An Apple Watch app (with an iPhone carrier app) for Munich public transport, using MVG's trip planner.
-One tap on the watch-face complication opens it; it finds you and asks MVG at once for trips to your stops.
+An Apple Watch app (with an iPhone carrier app) for Munich public transport, using MVG's live departures and
+trip planner. One tap on the watch-face complication opens it; it finds you and asks MVG for everything at once.
 
-It shows the fastest trip to your base stop first: a live "leave in" countdown, the line badges, leave → arrive,
-and live delays. Below that: more options, your fallback stops, and Refresh. Tap a trip for its steps
-(walks, lines, platforms). Text uses the system text styles, so it follows the watch's text-size setting.
+The first page, **Nearby**, is the closest station: its name in large type, then one line per departure
+(line badge, destination, minutes until it leaves, colored by live delay), as many as fit on the screen.
+Turn the Digital Crown for the next two stations, each on a card with its next four departures. Tap a station
+for its whole board: one row per line and direction, the two departures after it, the platform, and every
+departure by time.
 
-Turn the Digital Crown past the end for the second page, **Near you**: the closest station, with one row per
-line and direction (next departure in large type, the two after it, the platform), a link to every departure by
-time, and the next stations nearby (tap one for its board). Both pages load with the same tap.
+Turn the Digital Crown past the end for the second page, **Trip**: the fastest trip to your base stop, with a
+live "leave in" countdown, the line badges, leave → arrive and live delays. Below that: more options, your
+fallback stops, and Refresh. Tap a trip for its steps (walks, lines, platforms). Text uses the system text
+styles, so it follows the watch's text-size setting.
 
 ## How it picks the trip
 
@@ -25,7 +28,8 @@ when the base stop has no buses).
 
 ## Data
 
-MVG's trip planner, `https://www.mvg.de/api/bgw-pt/v3/routes`: one request per stop per tap, no polling.
+MVG's API, `https://www.mvg.de/api/bgw-pt/v3/`: per tap, one `stations/nearby` request, one `departures` request
+for each of the three closest stations and one `routes` request per stop. No polling.
 MVG's imprint tolerates moderate private, non-commercial use. Not affiliated with MVG.
 
 Stop ids: `https://www.mvg.de/api/bgw-pt/v3/locations?query=<name>&locationTypes=STATION` (field `globalId`).

@@ -31,10 +31,12 @@ struct DepartureGroup: Identifiable, Sendable {
     var first: Departure { departures[0] }
 }
 
-struct Board: Sendable {
+struct Board: Identifiable, Sendable {
     let station: Station
     let departures: [Departure]     // by time
     let error: String?
+
+    var id: String { station.id }
 
     func upcoming(now: Date) -> [Departure] {
         departures.filter { $0.time >= now.addingTimeInterval(-30) }
@@ -52,10 +54,12 @@ struct Board: Sendable {
     }
 }
 
-/// The "Near you" page: the stations around you and the board of the closest one.
+/// The first page: the stations around you and the boards of the closest few.
 struct NearbyState: Sendable {
+    static let boardCount = 3
+
     let stations: [Station]         // by distance
-    let board: Board?               // closest station
+    let boards: [Board]             // the closest `boardCount` stations, by distance
     let error: String?
 }
 
@@ -63,17 +67,28 @@ enum NearbyLoader {
     static func load(latitude: Double, longitude: Double, client: MVGClient) async -> NearbyState {
         do {
             let raw = try await client.nearbyStations(latitude: latitude, longitude: longitude)
+            var seen = Set<String>()
             let stations = raw
                 .filter { !$0.globalId.isEmpty }
                 .map { Station(id: $0.globalId, name: $0.name, meters: Int($0.distance.rounded()), modes: $0.transportTypes) }
                 .sorted { $0.meters < $1.meters }
-            guard let closest = stations.first else {
-                return NearbyState(stations: [], board: nil, error: "No station found near you.")
+                .filter { seen.insert($0.id).inserted }
+            let closest = Array(stations.prefix(NearbyState.boardCount))
+            guard !closest.isEmpty else {
+                return NearbyState(stations: [], boards: [], error: "No station found near you.")
             }
-            let closestBoard = await Self.board(for: closest, client: client)
-            return NearbyState(stations: stations, board: closestBoard, error: nil)
+            var byId: [String: Board] = [:]
+            await withTaskGroup(of: Board.self) { group in
+                for station in closest {
+                    group.addTask { await Self.board(for: station, client: client) }
+                }
+                for await board in group {
+                    byId[board.id] = board
+                }
+            }
+            return NearbyState(stations: stations, boards: closest.compactMap { byId[$0.id] }, error: nil)
         } catch {
-            return NearbyState(stations: [], board: nil, error: error.localizedDescription)
+            return NearbyState(stations: [], boards: [], error: error.localizedDescription)
         }
     }
 

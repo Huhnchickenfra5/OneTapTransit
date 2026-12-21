@@ -3,8 +3,9 @@ import SwiftUI
 // Layout follows Apple's watchOS guidance: the one answer you need first, in large type; a short list
 // you scroll with the Digital Crown; at most one level of detail. All text uses system text styles,
 // so it grows with the watch's own text-size setting (Settings > Display & Brightness > Text Size).
-// Two pages: your trip, and "Near you" (every line leaving the closest station). On the watch they are
-// vertical pages (turn the Digital Crown past the end of one to reach the other), each with its own tint.
+// Two pages: "Nearby" (the closest station fills the first screen with as many departures as fit, then
+// the next two stations), and your trip. On the watch they are vertical pages: turn the Digital Crown
+// past the end of one to reach the other. Each page has its own tint.
 
 // MARK: - Root
 
@@ -24,12 +25,12 @@ struct TripsScreen: View {
     private var pages: some View {
         NavigationStack {
             TabView {
-                tripPage
-                    .navigationTitle("Transit")
-                    .containerBackground(Palette.accent.gradient, for: .tabView)
                 nearbyPage
-                    .navigationTitle("Near you")
+                    .navigationTitle("Nearby")
                     .containerBackground(Palette.nearby.gradient, for: .tabView)
+                tripPage
+                    .navigationTitle("Trip")
+                    .containerBackground(Palette.accent.gradient, for: .tabView)
             }
             .tabViewStyle(.verticalPage)
         }
@@ -38,16 +39,26 @@ struct TripsScreen: View {
     private var pages: some View {
         TabView {
             NavigationStack {
-                tripPage.navigationTitle("Transit")
+                nearbyPage.navigationTitle("Nearby")
+            }
+            .tabItem { Label("Nearby", systemImage: "location.fill") }
+            NavigationStack {
+                tripPage.navigationTitle("Trip")
             }
             .tabItem { Label("Trip", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }
-            NavigationStack {
-                nearbyPage.navigationTitle("Near you")
-            }
-            .tabItem { Label("Near you", systemImage: "location.fill") }
         }
     }
     #endif
+
+    @ViewBuilder private var nearbyPage: some View {
+        if let nearby = store.nearby, !nearby.boards.isEmpty {
+            NearbyPage(state: nearby, store: store)
+        } else if let message = store.nearby?.error ?? store.status.failureMessage, !store.isBusy {
+            MessageView(message: message) { store.refresh() }
+        } else {
+            LoadingView(locating: store.status == .locating)
+        }
+    }
 
     @ViewBuilder private var tripPage: some View {
         if let plan = store.plan {
@@ -58,52 +69,209 @@ struct TripsScreen: View {
             LoadingView(locating: store.status == .locating)
         }
     }
+}
 
-    @ViewBuilder private var nearbyPage: some View {
-        if let nearby = store.nearby {
-            NearbyList(state: nearby, store: store)
-        } else if let message = store.status.failureMessage {
-            MessageView(message: message) { store.refresh() }
-        } else {
-            LoadingView(locating: store.status == .locating)
+// MARK: - Nearby
+
+/// The closest station fills exactly the first screen; the crown then scrolls to the next two.
+struct NearbyPage: View {
+    let state: NearbyState
+    @ObservedObject var store: TripStore
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let nearest = state.boards.first {
+                        NavigationLink {
+                            StationBoardScreen(fallback: nearest, store: store)
+                        } label: {
+                            NearestStation(board: nearest)
+                                .frame(height: max(geo.size.height - 4, 120), alignment: .top)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(state.boards.dropFirst()) { board in
+                        NavigationLink {
+                            StationBoardScreen(fallback: board, store: store)
+                        } label: {
+                            StationCard(board: board)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    RefreshButton(store: store)
+                        .padding(.top, 4)
+                    StatusLine(store: store)
+                }
+                .padding(.horizontal, 2)
+            }
         }
     }
 }
 
-// MARK: - Near you
-
-struct NearbyList: View {
-    let state: NearbyState
-    @ObservedObject var store: TripStore
-
-    private var otherStations: [Station] { Array(state.stations.dropFirst().prefix(4)) }
+/// The big one: station name, then one line per departure, as many as fit on the screen.
+struct NearestStation: View {
+    let board: Board
 
     var body: some View {
-        List {
-            if let board = state.board {
-                BoardSections(board: board)
-            } else {
-                Section {
-                    Text(state.error ?? "No station found near you.")
+        VStack(alignment: .leading, spacing: 6) {
+            StationTitle(station: board.station, large: true)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                let upcoming = board.upcoming(now: context.date)
+                if let error = board.error {
+                    Text(error)
+                        .font(.body)
+                        .foregroundStyle(.orange)
+                } else if upcoming.isEmpty {
+                    Text("No departures in the next hour.")
                         .font(.headline)
-                }
-            }
-            if !otherStations.isEmpty {
-                Section {
-                    ForEach(otherStations) { station in
-                        NavigationLink {
-                            StationBoardScreen(station: station, store: store)
-                        } label: {
-                            StationRow(station: station)
+                } else {
+                    FitColumn(spacing: 5) {
+                        ForEach(upcoming) { departure in
+                            CompactDepartureRow(departure: departure, now: context.date, large: true)
                         }
                     }
-                } header: {
-                    SectionTitle(text: "Other stations nearby")
                 }
             }
-            Section {
-                RefreshButton(store: store)
-                StatusLine(store: store)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// The next stations: name and their next few departures on a card.
+struct StationCard: View {
+    let board: Board
+    var rows = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            StationTitle(station: board.station, large: false)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                let upcoming = board.upcoming(now: context.date)
+                VStack(alignment: .leading, spacing: 5) {
+                    if let error = board.error {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else if upcoming.isEmpty {
+                        Text("No departures in the next hour.")
+                            .font(.footnote)
+                    } else {
+                        ForEach(upcoming.prefix(rows)) { departure in
+                            CompactDepartureRow(departure: departure, now: context.date, large: false)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+}
+
+/// "Marienplatz" over the transport icons and "120 m".
+struct StationTitle: View {
+    let station: Station
+    let large: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(station.name)
+                .font(large ? .title3.weight(.bold) : .headline)
+                .lineLimit(large ? 2 : 1)
+                .minimumScaleFactor(0.8)
+            HStack(spacing: 5) {
+                ModeIcons(modes: station.modes)
+                Text("\(station.meters) m")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// One line: "[U2] Feldmoching          4 min". Minutes are green when live and on time, yellow or
+/// orange when late, white without live data; a cancelled trip is struck through in red.
+struct CompactDepartureRow: View {
+    let departure: Departure
+    let now: Date
+    let large: Bool
+    @ScaledMetric(relativeTo: .headline) private var badgeWidth: CGFloat = 40
+
+    private var minutes: Int { Fmt.minutesUntil(departure.time, now: now) }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            LineBadge(label: departure.label, mode: departure.mode, cancelled: departure.cancelled)
+                .frame(minWidth: badgeWidth, alignment: .leading)
+            Text(departure.destination)
+                .font(large ? .body : .footnote)
+                .strikethrough(departure.cancelled)
+                .foregroundStyle(departure.cancelled ? Color.secondary : Color.primary)
+                .lineLimit(1)
+            Spacer(minLength: 2)
+            countdown
+                .layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder private var countdown: some View {
+        if departure.cancelled {
+            Image(systemName: "xmark")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.red)
+        } else if minutes <= 0 {
+            Text("now")
+                .font(.system(large ? .headline : .subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(Palette.departure(departure))
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text("\(minutes)")
+                    .font(.system(large ? .title3 : .headline, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                Text("min")
+                    .font(.caption2)
+            }
+            .foregroundStyle(Palette.departure(departure))
+        }
+    }
+}
+
+/// Stacks its rows top-down and shows only the rows that fit completely in the height it gets;
+/// the rest are moved out of sight (the parent clips them). With no height limit it shows them all.
+struct FitColumn: Layout {
+    var spacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
+        let total = sizes.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, sizes.count - 1))
+        let width = proposal.width ?? (sizes.map(\.width).max() ?? 0)
+        if let height = proposal.height, height.isFinite {
+            return CGSize(width: width, height: height)
+        }
+        return CGSize(width: width, height: total)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        var fits = true
+        for subview in subviews {
+            let height = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            let rowProposal = ProposedViewSize(width: bounds.width, height: height)
+            if fits, y + height <= bounds.maxY + 0.5 {
+                subview.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: rowProposal)
+                y += height + spacing
+            } else {
+                fits = false
+                subview.place(at: CGPoint(x: bounds.minX, y: bounds.maxY + 4000), anchor: .topLeading, proposal: rowProposal)
             }
         }
     }
@@ -271,64 +439,25 @@ struct DepartureRow: View {
     }
 }
 
-struct StationRow: View {
-    let station: Station
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(station.name)
-                .font(.headline)
-                .lineLimit(2)
-            HStack(spacing: 5) {
-                ModeIcons(modes: station.modes)
-                Text("\(station.meters) m")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-/// Opened from "Other stations nearby": loads that station's board.
+/// A station's whole board (opened by tapping a station on the Nearby page). Follows the store, so
+/// a refresh updates it in place.
 struct StationBoardScreen: View {
-    let station: Station
+    let fallback: Board
     @ObservedObject var store: TripStore
-    @State private var board: Board?
-    @State private var loading = false
 
-    var body: some View {
-        Group {
-            if let board {
-                List {
-                    BoardSections(board: board)
-                    Section {
-                        Button {
-                            reload()
-                        } label: {
-                            Label(loading ? "Updating…" : "Refresh", systemImage: "arrow.clockwise")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .disabled(loading)
-                    }
-                }
-            } else {
-                LoadingView(locating: false)
-            }
-        }
-        .navigationTitle(station.name)
-        .task {
-            if board == nil { reload() }
-        }
+    private var board: Board {
+        store.nearby?.boards.first { $0.id == fallback.id } ?? fallback
     }
 
-    private func reload() {
-        loading = true
-        Task {
-            board = await store.board(for: station)
-            loading = false
+    var body: some View {
+        List {
+            BoardSections(board: board)
+            Section {
+                RefreshButton(store: store)
+                StatusLine(store: store)
+            }
         }
+        .navigationTitle(board.station.name)
     }
 }
 
