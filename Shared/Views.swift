@@ -166,7 +166,8 @@ struct StationCard: View {
                 }
             }
         }
-        .padding(10)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
@@ -197,44 +198,49 @@ struct StationTitle: View {
     }
 }
 
-/// One line: "[U2] Feldmoching          4 min". Minutes are green when live and on time, yellow or
-/// orange when late, white without live data; a cancelled trip is struck through in red.
+/// One line: "[U2] Feldmoching        4 min", with a small badge and small minutes so the destination is
+/// readable. Minutes are green when live and on time, yellow or orange when late, white without live data;
+/// a cancelled trip is struck through in red.
 struct CompactDepartureRow: View {
     let departure: Departure
     let now: Date
     let large: Bool
-    @ScaledMetric(relativeTo: .headline) private var badgeWidth: CGFloat = 40
+    @ScaledMetric(relativeTo: .footnote) private var badgeWidth: CGFloat = 28
 
     private var minutes: Int { Fmt.minutesUntil(departure.time, now: now) }
 
+    // The destination gets all the width the small badge and the small minutes leave; it shrinks a little
+    // before it is cut off, so you can still recognize it.
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            LineBadge(label: departure.label, mode: departure.mode, cancelled: departure.cancelled)
+        HStack(alignment: .center, spacing: 4) {
+            LineBadge(label: departure.label, mode: departure.mode, cancelled: departure.cancelled, compact: true)
                 .frame(minWidth: badgeWidth, alignment: .leading)
             Text(departure.destination)
                 .font(large ? .body : .footnote)
                 .strikethrough(departure.cancelled)
                 .foregroundStyle(departure.cancelled ? Color.secondary : Color.primary)
                 .lineLimit(1)
-            Spacer(minLength: 2)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             countdown
-                .layoutPriority(1)
+                .fixedSize()
         }
     }
 
     @ViewBuilder private var countdown: some View {
         if departure.cancelled {
             Image(systemName: "xmark")
-                .font(.headline.weight(.bold))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(.red)
         } else if minutes <= 0 {
             Text("now")
-                .font(.system(large ? .headline : .subheadline, design: .rounded).weight(.bold))
+                .font(.system(.footnote, design: .rounded).weight(.bold))
                 .foregroundStyle(Palette.departure(departure))
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text("\(minutes)")
-                    .font(.system(large ? .title3 : .headline, design: .rounded).weight(.bold))
+                    .font(.system(.footnote, design: .rounded).weight(.bold))
                     .monospacedDigit()
                 Text("min")
                     .font(.caption2)
@@ -718,18 +724,19 @@ struct LineBadge: View {
     let label: String
     let mode: String
     var cancelled: Bool = false
+    var compact: Bool = false       // small badge for the one-line departure rows
 
     var body: some View {
         Text(label.isEmpty ? "?" : label)
             .strikethrough(cancelled)
-            .font(.headline.weight(.bold))
+            .font(compact ? .footnote.weight(.heavy) : .headline.weight(.bold))
             .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, compact ? 4 : 6)
+            .padding(.vertical, compact ? 1 : 2)
             .foregroundStyle(.white)
-            .background(LineStyle.color(mode: mode, label: label), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(LineStyle.color(mode: mode, label: label), in: RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous))
     }
 }
 
