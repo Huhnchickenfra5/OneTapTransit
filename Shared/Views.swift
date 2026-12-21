@@ -109,13 +109,13 @@ struct NearbyPage: View {
     }
 }
 
-/// The big one: station name, then one line per departure, as many as fit on the screen.
+/// The closest station: a one-line name, then one line per departure, as many as fit on the screen.
 struct NearestStation: View {
     let board: Board
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            StationTitle(station: board.station, large: true)
+        VStack(alignment: .leading, spacing: 4) {
+            StationTitle(station: board.station)
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let upcoming = board.upcoming(now: context.date)
                 if let error = board.error {
@@ -147,7 +147,7 @@ struct StationCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            StationTitle(station: board.station, large: false)
+            StationTitle(station: board.station)
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let upcoming = board.upcoming(now: context.date)
                 VStack(alignment: .leading, spacing: 5) {
@@ -173,27 +173,24 @@ struct StationCard: View {
     }
 }
 
-/// "Marienplatz" over the transport icons and "120 m".
+/// One line, so the departures get the screen: "Marienplatz        120 m ›".
 struct StationTitle: View {
     let station: Station
-    let large: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(station.name)
-                .font(large ? .title3.weight(.bold) : .headline)
-                .lineLimit(large ? 2 : 1)
-                .minimumScaleFactor(0.8)
-            HStack(spacing: 5) {
-                ModeIcons(modes: station.modes)
-                Text("\(station.meters) m")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            Text("\(station.meters) m")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
         }
     }
 }
