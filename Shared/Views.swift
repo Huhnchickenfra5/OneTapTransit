@@ -115,7 +115,7 @@ struct NearestStation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StationTitle(station: board.station)
+            StationTitle(station: board.station, large: true)
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let upcoming = board.upcoming(now: context.date)
                 if let error = board.error {
@@ -147,7 +147,7 @@ struct StationCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            StationTitle(station: board.station)
+            StationTitle(station: board.station, large: false)
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let upcoming = board.upcoming(now: context.date)
                 VStack(alignment: .leading, spacing: 5) {
@@ -173,16 +173,18 @@ struct StationCard: View {
     }
 }
 
-/// One line, so the departures get the screen: "Marienplatz        120 m ›".
+/// One line, so the departures get the screen: "Marienplatz        120 m ›". The name is still the
+/// largest text of its block: title 2 for the closest station, title 3 on the cards (both bold).
 struct StationTitle: View {
     let station: Station
+    let large: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(station.name)
-                .font(.headline)
+                .font(large ? .title2.weight(.bold) : .title3.weight(.bold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.65)
             Spacer(minLength: 4)
             Text("\(station.meters) m")
                 .font(.footnote)
